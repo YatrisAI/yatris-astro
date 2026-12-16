@@ -421,9 +421,15 @@ for (const path of ['src/pages/news.astro', '.env']) rmSync(join(site, path), { 
 
 // The configuration matches what Astro's own installers produce.
 const configBefore = sha('astro.config.mjs');
+const pinned = ['package.json', 'package-lock.json'].map((path) => [path, read(path)]);
 const added = sh('npx astro add tailwind alpinejs --yes', site, { both: true });
 expect(added.includes('Configuration up-to-date'), '`astro add tailwind alpinejs` finds nothing to configure');
 expect(sha('astro.config.mjs') === configBefore, '`astro add` leaves astro.config.mjs unchanged');
+// It also moves Tailwind and Alpine to their newest releases. The update below
+// starts from the platform's pinned versions, as on a real site: npm fails
+// (ENOENT on an optional Tailwind package) when it has to downgrade them.
+for (const [path, text] of pinned) write(path, text);
+sh('npm ci --no-audit --no-fund', site);
 
 // Release matrix (#272): update this real site from the packed release to a
 // "next" release built from it, through a local release source, exercising
