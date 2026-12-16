@@ -1,5 +1,12 @@
 # create-yatris
 
+## 0.10.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @yatris/astro@0.10.0
+
 ## 0.9.3
 
 ### Patch Changes

@@ -373,14 +373,63 @@ expect(
 );
 expect(!build.output.includes(key), 'build failures never print the Delivery key');
 
+// YatrisCMS#670: an option added in the CMS and used in an item at once, while
+// the repository still holds the zod module generated before it
+const { syncSchema, sha256 } = await import(pathToFileURL(join(root, 'packages/astro/dist/schema.js')).href);
+const propertyManifest = (revision, options) => {
+  const canonical = JSON.stringify({
+    content_types: [{ fields: [{ key: 'title', required: true, type: 'text' }, { key: 'kind', required: true, type: 'select', validations: { allowed_values: options } }], schema_version: 1, slug: 'properties', status: 'active', structure: 'list' }],
+    contract: 1,
+    website_id: 7,
+  });
+  return { contractVersion: 1, websiteId: 7, schemaRevision: revision, schemaDigest: sha256(canonical), state: 'active', canonical, generatedFiles: {} };
+};
+rmSync(join(site, 'src/pages/works'), { recursive: true });
+const unpaired = read('.yatris/project.json');
+const unsynced = read('.yatris/schema.lock.json');
+write('.yatris/project.json', JSON.stringify({ ...JSON.parse(unpaired), websiteId: 7, site: { name: 'e2e', url: null, timezone: 'Asia/Tokyo' }, deliveryEndpoint: `http://127.0.0.1:${port}/api/v1/delivery/7` }, null, 2));
+syncSchema(site, propertyManifest('schema_01', ['店舗']));
+write(
+  'src/pages/properties.astro',
+  `---
+import { getYatrisList } from '@yatris/astro/delivery';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { yatrisSchemas } from '../generated/yatris-zod';
+const properties = await getYatrisList('properties', { schema: yatrisSchemas.properties });
+---
+<BaseLayout page={{ title: '物件' }}><ul>{properties.map((p) => <li>{p.data.title}（{p.data.kind}）</li>)}</ul></BaseLayout>
+`,
+);
+const property = { ...work_(1, { title: '駅前の物件', kind: '店舗•居宅' }), type: 'properties' };
+env.YATRIS_MEASUREMENT = 'off';
+setItems({ items: [property] });
+build = failedBuild();
+expect(build.failed && build.output.includes('Content Type "properties"'), 'without the current schema, a new option in the content fails the build');
+const committed = ['.yatris/schema.lock.json', 'src/generated/yatris-zod.ts'].map((path) => [path, read(path)]);
+setItems({ items: [property], schema: propertyManifest('schema_02', ['店舗', '店舗•居宅']) });
+build = failedBuild();
+expect(!build.failed && read('dist/properties/index.html').includes('店舗•居宅'), `the build validates with the CMS's current schema${build.failed ? `\n${build.output}` : ''}`);
+expect(build.output.includes('building with the current revision schema_02'), 'and says which revision it used');
+expect(committed.every(([path, text]) => read(path) === text), 'without changing the committed schema files');
+delete env.YATRIS_MEASUREMENT;
+write('.yatris/project.json', unpaired);
+write('.yatris/schema.lock.json', unsynced);
+for (const path of ['src/pages/properties.astro', 'src/generated']) rmSync(join(site, path), { recursive: true });
+
 server.kill();
-for (const path of ['src/pages/works', 'src/pages/news.astro', '.env']) rmSync(join(site, path), { recursive: true });
+for (const path of ['src/pages/news.astro', '.env']) rmSync(join(site, path), { recursive: true });
 
 // The configuration matches what Astro's own installers produce.
 const configBefore = sha('astro.config.mjs');
+const pinned = ['package.json', 'package-lock.json'].map((path) => [path, read(path)]);
 const added = sh('npx astro add tailwind alpinejs --yes', site, { both: true });
 expect(added.includes('Configuration up-to-date'), '`astro add tailwind alpinejs` finds nothing to configure');
 expect(sha('astro.config.mjs') === configBefore, '`astro add` leaves astro.config.mjs unchanged');
+// It also moves Tailwind and Alpine to their newest releases. The update below
+// starts from the platform's pinned versions, as on a real site: npm fails
+// (ENOENT on an optional Tailwind package) when it has to downgrade them.
+for (const [path, text] of pinned) write(path, text);
+sh('npm ci --no-audit --no-fund', site);
 
 // Release matrix (#272): update this real site from the packed release to a
 // "next" release built from it, through a local release source, exercising

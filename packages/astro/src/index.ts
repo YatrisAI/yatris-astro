@@ -10,6 +10,7 @@ import { missingDestinations, registeredNavigation } from './navigation.js';
 import { previewBuild, writePreviewHeaders } from './preview.js';
 import { assertReservationsMode, bookingOrigin, RESERVATIONS_DIR, reservationsRuntime, type ReservationsRuntime } from './reservations-config.js';
 import { checkSchemaContract } from './schema-check.js';
+import { liveSchemaPlugin, loadLiveSchema } from './schema-live.js';
 import { assertSlugRoutes, countStaticRules, MAX_STATIC_REDIRECTS, mergeRedirects, redirectLines } from './slug-redirects.js';
 
 export type { YatrisOptions } from './config.js';
@@ -76,6 +77,11 @@ export default function yatris(options: YatrisOptions = {}): YatrisIntegration {
         // unless its schema lock matches the revision Yatris expects
         const schema = astroConfig ? await checkSchemaContract({ root: astroConfig.root, command }) : null;
         if (schema?.schemaMode === 'revisioned') logger?.info(`schema: locked to the ${schema.state} revision ${schema.revision}`);
+        // YatrisCMS#670: an immediate site's build validates content with the
+        // CMS's current schema, not the copy its repository last synced
+        const { live, ...schemaRead } = astroConfig && schema?.schemaMode === 'immediate' ? await loadLiveSchema({ root: astroConfig.root }) : { live: null };
+        if ('warning' in schemaRead && schemaRead.warning) logger?.warn(`schema: ${schemaRead.warning}`);
+        if (live) logger?.info(`schema: building with the current revision ${live.revision}; the repository has ${live.from}. Run \`yatris schema sync\` to commit it.`);
         // YatrisCMS#271: a paired site's production build takes GTM, Search
         // Console and consent from Yatris
         const measurement = astroConfig ? await loadMeasurement({ root: astroConfig.root, command }) : null;
@@ -96,6 +102,7 @@ export default function yatris(options: YatrisOptions = {}): YatrisIntegration {
         updateConfig({
           vite: {
             plugins: [
+              ...(astroConfig && live ? [liveSchemaPlugin(astroConfig.root, live)] : []),
               {
                 name: 'yatris:config',
                 resolveId: (id: string) => (id === VIRTUAL_CONFIG ? `\0${VIRTUAL_CONFIG}` : undefined),
