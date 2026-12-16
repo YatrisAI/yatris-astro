@@ -2,7 +2,8 @@
 // items in a JSON fixture file (re-read on every request, so a test can change
 // it between builds) with the same URLs, bearer-key check and Laravel-style
 // pagination as the real API. A fixture of { "malformed": true } answers with
-// a broken envelope.
+// a broken envelope. `schema` in the fixture is the manifest the API serves
+// for an immediate Website (YatrisCMS#670); without it that URL is a 404.
 //
 //   node scripts/fake-delivery.mjs <port> <fixture.json> <api-key>
 import { readFileSync } from 'node:fs';
@@ -15,9 +16,15 @@ createServer((req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
+  // The schema contract a paired build reads is public
+  if (req.url === '/api/v1/sites/7/schema') return send(200, { contractVersion: 1, websiteId: 7, schemaMode: 'immediate' });
   if (req.headers.authorization !== `Bearer ${key}`) return send(401, { message: 'API key required.' });
 
   const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/api/v1/delivery/7/schema') {
+    const { schema } = JSON.parse(readFileSync(fixture, 'utf8'));
+    return schema ? send(200, { schemaMode: 'immediate', manifest: schema }) : send(404, {});
+  }
   const match = /^\/api\/v1\/delivery\/7\/items(?:\/([^/]+))?$/.exec(url.pathname);
   if (!match) return send(404, {});
 
